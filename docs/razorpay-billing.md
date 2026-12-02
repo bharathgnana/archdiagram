@@ -9,6 +9,39 @@ the settings below are connected. Do not enable live payments before a full
 test-mode purchase, webhook delivery, key issuance, quota check, cancellation,
 and refund have been verified on a staging deployment.
 
+## Deployment verified on 2026-12-02
+
+Live billing is enabled at
+[Architecture Diagram Studio](https://archdiagram-mcp-moryq375tq-el.a.run.app/).
+The Agensi connector remains free. The direct hosted plan is **USD 5/month**
+for **1,000 MCP HTTP requests or browser renders per UTC calendar month**.
+The live plan is `plan_U7FMagtqoZrqxv`; API and webhook secrets are stored in
+Secret Manager with scoped runtime grants. GitHub's `BILLING_ENABLED=true`
+preserves this configuration on subsequent releases.
+
+The isolated test service verified a real Razorpay test-mode checkout, captured
+USD 5 invoice, signed subscription webhooks, key issuance, diagram rendering,
+key replacement without resetting quota, HTTP 429 at the quota limit, HTTP 401
+after expiry, and cancellation preserving the paid-through date. A processed
+USD 1 partial test refund delivered its signed webhook and revoked access and
+key issuance. No real money was charged. Production checks confirmed live mode,
+the price and quota, authorized email-link login, and rejection of unauthenticated
+requests and unsigned webhooks.
+
+The test checkout stalled at its bank redirect in the test browser; following
+the provider-returned authentication POST opened Razorpay's demo bank, where
+the simulated payment was completed. Full USD 5 test refunds were rejected by
+both the API and dashboard; the USD 1 partial refund was processed successfully.
+A live customer charge has not been exercised.
+
+The temporary test subscription was cancelled, its six generated keys were
+revoked, its synthetic Firebase user was deleted, and the task's temporary
+plaintext credential captures were removed.
+
+Staging uses `archdiagram-mcp-billing-test` and database
+`archdiagram-billing-test`. Its non-secret plan ID is `plan_U7Flz9HzAOUHwA`.
+Keep the staging GitHub variables configured while those resources exist.
+
 ## Account and plan setup
 
 1. Enable Razorpay Subscriptions on the merchant account. Create a monthly plan
