@@ -18,6 +18,31 @@ SETTINGS = BillingSettings("rzp_test_example", "test-api-secret", "test-webhook-
 NOW = 1800000000
 
 
+class BillingSettingsTests(unittest.TestCase):
+    def settings(self, key_mode, environment):
+        values = {'ARCHDIAGRAM_BILLING_ENABLED': 'true', 'RAZORPAY_KEY_ID': 'rzp_' + key_mode + '_example',
+                  'RAZORPAY_KEY_SECRET': 'test-secret', 'RAZORPAY_WEBHOOK_SECRET': 'webhook-secret',
+                  'RAZORPAY_PLAN_ID': 'plan_example', 'ARCHDIAGRAM_BILLING_ENVIRONMENT': environment}
+        return patch.dict('os.environ', values, clear=True)
+
+    def test_matching_test_and_live_keys_are_accepted(self):
+        for mode in ('test', 'live'):
+            with self.subTest(mode=mode), self.settings(mode, mode):
+                self.assertEqual(BillingSettings.from_env().key_id, 'rzp_' + mode + '_example')
+
+    def test_test_keys_cannot_activate_live_billing(self):
+        with self.settings('test', 'live'), self.assertRaises(RuntimeError):
+            BillingSettings.from_env()
+
+    def test_live_keys_cannot_enter_staging(self):
+        with self.settings('live', 'test'), self.assertRaises(RuntimeError):
+            BillingSettings.from_env()
+
+    def test_unknown_environment_is_rejected(self):
+        with self.settings('test', 'unknown'), self.assertRaises(RuntimeError):
+            BillingSettings.from_env()
+
+
 class MemoryStore:
     def __init__(self):
         self.docs = {}

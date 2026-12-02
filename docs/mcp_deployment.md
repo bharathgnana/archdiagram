@@ -4,7 +4,8 @@ The MCP runs on Cloud Run as a public Streamable HTTP service. Its endpoint is
 `https://<cloud-run-url>/mcp`. Hosted requests require a buyer-specific API key
 in the `Authorization: Bearer <key>` header. Local stdio use remains
 unauthenticated. The Cloud Run runtime identity has only Firestore access for
-quota records and Secret Manager access for the API-key HMAC pepper.
+quota records and scoped Secret Manager access for the API-key HMAC pepper and,
+when enabled, the Razorpay billing secrets.
 
 Each buyer key has a configurable monthly request limit; the default is 1,000
 MCP HTTP requests per calendar month. The counter is reset atomically on the
