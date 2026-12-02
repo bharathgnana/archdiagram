@@ -62,10 +62,35 @@ Identity Platform project as `GCP_PROJECT_ID`. Enable verified email-link login
 and authorize the deployment domain as described in [browser-studio.md](browser-studio.md).
 
 The corresponding runtime settings are `ARCHDIAGRAM_BILLING_ENABLED`,
+`ARCHDIAGRAM_BILLING_ENVIRONMENT` (`live` or `test`),
 `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`,
 `RAZORPAY_PLAN_ID`, `ARCHDIAGRAM_PLAN_AMOUNT`, `ARCHDIAGRAM_PLAN_CURRENCY`, and
 `ARCHDIAGRAM_MONTHLY_LIMIT`. The standard quota remains 1,000 requests per UTC
 calendar month. Terraform injects secret values from Secret Manager at runtime.
+The runtime rejects a test key in live mode or a live key in test mode. The
+environment defaults to `live`; a staging deployment must explicitly use `test`.
+
+## Isolated staging deployment
+
+`infra/terraform/billing_staging.tf` defines an optional Cloud Run service
+`archdiagram-mcp-billing-test` with a separate `archdiagram-billing-test`
+Firestore database. It shares the project's verified-login configuration but
+uses its own API-key pepper and Razorpay test credentials. Production keys and
+entitlements do not authorize requests in staging.
+
+Before enabling staging, securely populate these Secret Manager secrets:
+`archdiagram-razorpay-test-key-secret`,
+`archdiagram-razorpay-test-webhook-secret`, and
+`archdiagram-test-api-key-pepper`. As a Google Cloud administrator, apply the
+Terraform changes with the current container image and staging variables so
+the scoped secret IAM grants and database can be created.
+
+Keep `BILLING_STAGING_ENABLED=true`, `STAGING_RAZORPAY_KEY_ID`, and
+`STAGING_RAZORPAY_PLAN_ID` in GitHub repository variables while staging exists;
+the deployment workflow forwards them to Terraform. Otherwise a subsequent
+release would plan to remove the optional staging resources. Configure the
+test-mode Razorpay webhook against the `billing_staging_url` Terraform output
+with `/api/billing/webhook` appended. Never point a live webhook at staging.
 
 ## Customer flow
 

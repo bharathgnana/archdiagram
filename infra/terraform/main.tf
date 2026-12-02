@@ -184,11 +184,12 @@ resource "google_cloud_run_v2_service" "mcp" {
 
       dynamic "env" {
         for_each = var.billing_enabled ? {
-          RAZORPAY_KEY_ID           = var.razorpay_key_id
-          RAZORPAY_PLAN_ID          = var.razorpay_plan_id
-          ARCHDIAGRAM_PLAN_AMOUNT   = tostring(var.plan_amount)
-          ARCHDIAGRAM_PLAN_CURRENCY = var.plan_currency
-          ARCHDIAGRAM_MONTHLY_LIMIT = "1000"
+          RAZORPAY_KEY_ID                 = var.razorpay_key_id
+          RAZORPAY_PLAN_ID                = var.razorpay_plan_id
+          ARCHDIAGRAM_BILLING_ENVIRONMENT = "live"
+          ARCHDIAGRAM_PLAN_AMOUNT         = tostring(var.plan_amount)
+          ARCHDIAGRAM_PLAN_CURRENCY       = var.plan_currency
+          ARCHDIAGRAM_MONTHLY_LIMIT       = "1000"
         } : {}
         content {
           name  = env.key

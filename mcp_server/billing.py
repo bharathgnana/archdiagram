@@ -72,6 +72,9 @@ class BillingSettings:
                      amount=int(os.environ.get("ARCHDIAGRAM_PLAN_AMOUNT", "500")),
                      currency=os.environ.get("ARCHDIAGRAM_PLAN_CURRENCY", "USD"),
                      monthly_limit=int(os.environ.get("ARCHDIAGRAM_MONTHLY_LIMIT", "1000")))
+        environment = os.environ.get("ARCHDIAGRAM_BILLING_ENVIRONMENT", "live")
+        if environment not in ("live", "test") or not result.key_id.startswith(f"rzp_{environment}_"):
+            raise RuntimeError("Razorpay key mode does not match ARCHDIAGRAM_BILLING_ENVIRONMENT")
         identifier(result.plan_id, "plan_")
         if result.amount < 1 or result.monthly_limit < 1 or not re.fullmatch(r"[A-Z]{3}", result.currency):
             raise RuntimeError("Invalid Razorpay plan settings")
