@@ -131,7 +131,7 @@ class FirestoreQuotaStore:
         try:
             with urllib.request.urlopen(request, timeout=3) as response:  # nosec B310 - fixed metadata URL
                 return json.load(response)["access_token"]
-        except (urllib.error.URLError, KeyError, json.JSONDecodeError) as exc:
+        except (OSError, KeyError, json.JSONDecodeError) as exc:
             raise AccessError("Hosted credential service is unavailable") from exc
 
     def _request(self, method: str, path: str, token: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -151,7 +151,7 @@ class FirestoreQuotaStore:
             if exc.code == 409:
                 raise AccessError("Concurrent quota update; retry the request") from exc
             raise AccessError("Access service is unavailable") from exc
-        except (urllib.error.URLError, json.JSONDecodeError) as exc:
+        except (OSError, json.JSONDecodeError) as exc:
             raise AccessError("Access service is unavailable") from exc
 
     def _consume_sync(self, key_id: str, secret_digest: str, month: str) -> None:
