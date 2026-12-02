@@ -6,7 +6,7 @@ import json
 import os
 from unittest.mock import patch
 
-from mcp_server.access import ApiKeyGate, FirestoreQuotaStore, InvalidApiKey, MonthlyQuotaExceeded, bearer_token, current_month, issue_api_key, key_digest, parse_api_key
+from mcp_server.access import AccessError, ApiKeyGate, FirestoreQuotaStore, InvalidApiKey, MonthlyQuotaExceeded, bearer_token, current_month, issue_api_key, key_digest, parse_api_key
 from mcp_server import tools
 
 
@@ -80,6 +80,32 @@ class TestGate(unittest.IsolatedAsyncioTestCase):
 
 
 class TestQuotaStore(unittest.TestCase):
+    def test_rollback_failure_preserves_authentication_rejection(self):
+        store = FirestoreQuotaStore('test-project')
+        responses = [{'transaction': 'transaction'}, {'fields': {'active': {'booleanValue': False}}},
+                     AccessError('rollback unavailable')]
+        with patch.object(store, '_metadata_token', return_value='token'):
+            with patch.object(store, '_request', side_effect=responses) as request:
+                with self.assertRaises(InvalidApiKey):
+                    store._consume_sync('key', 'digest', '2026-12')
+                self.assertEqual(request.call_args.args[:2], ('POST', ':rollback'))
+
+    def test_network_timeouts_become_access_errors(self):
+        store = FirestoreQuotaStore('test-project')
+        for error in (TimeoutError('read timed out'), ConnectionResetError('connection reset')):
+            for operation in (store._metadata_token, lambda: store._request('GET', '/test', 'token')):
+                with self.subTest(error=type(error).__name__, operation=operation):
+                    with patch('urllib.request.urlopen', side_effect=error), self.assertRaises(AccessError):
+                        operation()
+
+    def test_response_read_timeouts_become_access_errors(self):
+        store = FirestoreQuotaStore('test-project')
+        for operation in (store._metadata_token, lambda: store._request('GET', '/test', 'token')):
+            with self.subTest(operation=operation), patch('urllib.request.urlopen') as opening:
+                opening.return_value.__enter__.return_value.read.side_effect = TimeoutError('read timed out')
+                with self.assertRaises(AccessError):
+                    operation()
+
     def test_quota_increment_and_new_month_reset(self):
         class Store(FirestoreQuotaStore):
             def __init__(self, month, count):
@@ -92,6 +118,8 @@ class TestQuotaStore(unittest.TestCase):
             def _request(self, method, path, token, body=None):
                 if path == ":beginTransaction":
                     return {"transaction": "transaction"}
+                if path == ":rollback":
+                    return {}
                 if method == "GET":
                     return {"name": "document", "updateTime": "timestamp", "fields": self.fields}
                 self.fields = body["writes"][0]["update"]["fields"]

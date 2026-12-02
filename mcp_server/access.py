@@ -131,7 +131,7 @@ class FirestoreQuotaStore:
         try:
             with urllib.request.urlopen(request, timeout=3) as response:  # nosec B310 - fixed metadata URL
                 return json.load(response)["access_token"]
-        except (urllib.error.URLError, KeyError, json.JSONDecodeError) as exc:
+        except (OSError, KeyError, json.JSONDecodeError) as exc:
             raise AccessError("Hosted credential service is unavailable") from exc
 
     def _request(self, method: str, path: str, token: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -151,7 +151,7 @@ class FirestoreQuotaStore:
             if exc.code == 409:
                 raise AccessError("Concurrent quota update; retry the request") from exc
             raise AccessError("Access service is unavailable") from exc
-        except (urllib.error.URLError, json.JSONDecodeError) as exc:
+        except (OSError, json.JSONDecodeError) as exc:
             raise AccessError("Access service is unavailable") from exc
 
     def _consume_sync(self, key_id: str, secret_digest: str, month: str) -> None:
@@ -161,41 +161,52 @@ class FirestoreQuotaStore:
             transaction = self._request("POST", ":beginTransaction", token).get("transaction")
             if not transaction:
                 raise AccessError("Access service is unavailable")
-            document = self._request("GET", f"{encoded_path}?transaction={urllib.parse.quote(transaction, safe='')}", token)
-            fields = document.get("fields", {})
-            if not _boolean(fields, "active"):
-                raise InvalidApiKey("API key is inactive")
-            expected = _string(fields, "secretHash")
-            if not hmac.compare_digest(expected, secret_digest):
-                raise InvalidApiKey("Unknown API key")
-            billing_account = _string(fields, "billingAccountId")
-            if billing_account:
-                # Paid keys share account usage, so rotating a key cannot reset quota.
-                account_path = f"/billing_accounts/{urllib.parse.quote(billing_account, safe='')}"
-                document = self._request("GET", f"{account_path}?transaction={urllib.parse.quote(transaction, safe='')}", token)
-                fields = document.get("fields", {})
-                if (_string(fields, "keyId") != key_id or _boolean(fields, "suspended")
-                        or _integer(fields, "paidThrough") <= int(time.time())):
-                    raise InvalidApiKey("Paid access has expired, is suspended, or this key was replaced")
-            limit = _integer(fields, "monthlyLimit", DEFAULT_MONTHLY_LIMIT)
-            count = _integer(fields, "usageCount") if _string(fields, "usageMonth") == month else 0
-            if count >= limit:
-                raise MonthlyQuotaExceeded(f"Monthly request limit of {limit} reached")
-            fields.update(
-                {
-                    "usageMonth": {"stringValue": month},
-                    "usageCount": {"integerValue": str(count + 1)},
-                }
-            )
-            write = {
-                "update": {"name": document["name"], "fields": fields},
-                "currentDocument": {"updateTime": document["updateTime"]},
-            }
+            committed = False
             try:
-                self._request("POST", ":commit", token, {"writes": [write], "transaction": transaction})
+                document = self._request("GET", f"{encoded_path}?transaction={urllib.parse.quote(transaction, safe='')}", token)
+                fields = document.get("fields", {})
+                if not _boolean(fields, "active"):
+                    raise InvalidApiKey("API key is inactive")
+                expected = _string(fields, "secretHash")
+                if not hmac.compare_digest(expected, secret_digest):
+                    raise InvalidApiKey("Unknown API key")
+                billing_account = _string(fields, "billingAccountId")
+                if billing_account:
+                    # Paid keys share account usage, so rotating a key cannot reset quota.
+                    account_path = f"/billing_accounts/{urllib.parse.quote(billing_account, safe='')}"
+                    document = self._request("GET", f"{account_path}?transaction={urllib.parse.quote(transaction, safe='')}", token)
+                    fields = document.get("fields", {})
+                    if (_string(fields, "keyId") != key_id or _boolean(fields, "suspended")
+                            or _integer(fields, "paidThrough") <= int(time.time())):
+                        raise InvalidApiKey("Paid access has expired, is suspended, or this key was replaced")
+                limit = _integer(fields, "monthlyLimit", DEFAULT_MONTHLY_LIMIT)
+                count = _integer(fields, "usageCount") if _string(fields, "usageMonth") == month else 0
+                if count >= limit:
+                    raise MonthlyQuotaExceeded(f"Monthly request limit of {limit} reached")
+                fields.update(
+                    {
+                        "usageMonth": {"stringValue": month},
+                        "usageCount": {"integerValue": str(count + 1)},
+                    }
+                )
+                write = {
+                    "update": {"name": document["name"], "fields": fields},
+                    "currentDocument": {"updateTime": document["updateTime"]},
+                }
+                try:
+                    self._request("POST", ":commit", token, {"writes": [write], "transaction": transaction})
+                except AccessError:
+                    continue
+                committed = True
                 return
-            except AccessError:
-                continue
+            finally:
+                if not committed:
+                    # Rejected keys and quota failures still hold transaction read locks.
+                    # Release them before status refreshes or webhooks update the account.
+                    try:
+                        self._request("POST", ":rollback", token, {"transaction": transaction})
+                    except AccessError:
+                        pass  # Preserve the original rejection if rollback is unavailable.
         raise AccessError("Concurrent quota update; retry the request")
 
 
