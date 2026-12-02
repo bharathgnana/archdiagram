@@ -284,11 +284,15 @@ class PaidQuotaTests(unittest.TestCase):
             def __init__(self):
                 super().__init__("test")
                 self.saved = None
+                self.rolled_back = False
             def _metadata_token(self):
                 return "test"
             def _request(self, method, path, token, body=None):
                 if path == ":beginTransaction":
                     return {"transaction": "transaction"}
+                if path == ":rollback":
+                    self.rolled_back = True
+                    return {}
                 if method == "GET" and path.startswith("/api_keys/"):
                     fields = {"active": True, "secretHash": "digest", "billingAccountId": "owner"}
                     return {"name": "key", "updateTime": "key-rev", "fields": encode(fields)}
@@ -303,8 +307,11 @@ class PaidQuotaTests(unittest.TestCase):
     @patch("time.time", return_value=NOW)
     def test_expired_rotated_and_suspended_keys_are_rejected(self, _):
         for settings in ({"paid_until": NOW}, {"key_id": "old"}, {"suspended": True}):
-            with self.subTest(settings=settings), self.assertRaises(InvalidApiKey):
-                self.store(**settings)._consume_sync("new", "digest", "2027-01")
+            with self.subTest(settings=settings):
+                store = self.store(**settings)
+                with self.assertRaises(InvalidApiKey):
+                    store._consume_sync("new", "digest", "2027-01")
+                self.assertTrue(store.rolled_back)
 
     @patch("time.time", return_value=NOW)
     def test_quota_is_incremented_on_account_and_resets_in_new_month(self, _):
@@ -312,8 +319,10 @@ class PaidQuotaTests(unittest.TestCase):
         store._consume_sync("new", "digest", "2027-01")
         self.assertEqual(store.saved["name"], "account")
         self.assertEqual(store.saved["fields"]["usageCount"]["integerValue"], "2")
+        limited = self.store(count=2)
         with self.assertRaises(MonthlyQuotaExceeded):
-            self.store(count=2)._consume_sync("new", "digest", "2027-01")
+            limited._consume_sync("new", "digest", "2027-01")
+        self.assertTrue(limited.rolled_back)
         store = self.store(count=2)
         store._consume_sync("new", "digest", "2027-02")
         self.assertEqual(store.saved["fields"]["usageCount"]["integerValue"], "1")

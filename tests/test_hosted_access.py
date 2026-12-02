@@ -80,6 +80,16 @@ class TestGate(unittest.IsolatedAsyncioTestCase):
 
 
 class TestQuotaStore(unittest.TestCase):
+    def test_rollback_failure_preserves_authentication_rejection(self):
+        store = FirestoreQuotaStore('test-project')
+        responses = [{'transaction': 'transaction'}, {'fields': {'active': {'booleanValue': False}}},
+                     AccessError('rollback unavailable')]
+        with patch.object(store, '_metadata_token', return_value='token'):
+            with patch.object(store, '_request', side_effect=responses) as request:
+                with self.assertRaises(InvalidApiKey):
+                    store._consume_sync('key', 'digest', '2026-12')
+                self.assertEqual(request.call_args.args[:2], ('POST', ':rollback'))
+
     def test_network_timeouts_become_access_errors(self):
         store = FirestoreQuotaStore('test-project')
         for error in (TimeoutError('read timed out'), ConnectionResetError('connection reset')):
@@ -108,6 +118,8 @@ class TestQuotaStore(unittest.TestCase):
             def _request(self, method, path, token, body=None):
                 if path == ":beginTransaction":
                     return {"transaction": "transaction"}
+                if path == ":rollback":
+                    return {}
                 if method == "GET":
                     return {"name": "document", "updateTime": "timestamp", "fields": self.fields}
                 self.fields = body["writes"][0]["update"]["fields"]
